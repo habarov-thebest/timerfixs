@@ -1,1 +1,39 @@
+name: Build TimerFix Plugin
 
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: \${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-multilib
+          g++ -m32 -shared -fPIC -O2 -o timerfix.so timerfix.cpp amxplugin.cpp -DLINUX -I.
+
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          # На Windows в GitHub Actions уже есть MSVC (cl.exe)
+          cl /LD /O2 /Fe:timerfix.dll timerfix.cpp amxplugin.cpp /DWIN32 /I.
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: \${{ runner.os }}-build
+          path: |
+            *.so
+            *.dll
