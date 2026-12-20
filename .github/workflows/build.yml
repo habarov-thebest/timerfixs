@@ -31,8 +31,14 @@ jobs:
           for /f "usebackq tokens=*" %%i in (`"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSDIR=%%i"
           echo VS dir: %VSDIR%
           call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x86
-          echo Target arch: %VSCMD_ARG_TARGET_ARCH%
+          echo Target arch: %VSCMD_ARG_TGT_ARCH%
           cl /LD /O2 /Fe:timerfix.dll timerfix.cpp amxplugin.cpp /DWIN32 /I.
+          dumpbin /headers timerfix.dll | findstr /c:"machine (x86)"
+          if errorlevel 1 (
+            echo ERROR: DLL is NOT 32-bit x86!
+            exit /b 1
+          )
+          echo OK: DLL is 32-bit x86
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
