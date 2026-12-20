@@ -30,10 +30,12 @@ jobs:
         with:
           arch: x86
           
-      - name: Build (Windows)
+       name: Build (Windows, x86)
         if: runner.os == 'Windows'
+        shell: cmd
         run: |
-          # На Windows в GitHub Actions уже есть MSVC (cl.exe)
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvarsall.bat" x86
+          echo Target arch: %VSCMD_ARG_TARGET_ARCH%
           cl /LD /O2 /Fe:timerfix.dll timerfix.cpp amxplugin.cpp /DWIN32 /I.
 
       - name: Upload Artifacts
