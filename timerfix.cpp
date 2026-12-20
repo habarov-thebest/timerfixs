@@ -79,6 +79,13 @@ static std::string ReadAmxString(AMX *amx, cell amx_addr)
     return std::string(buf.data());
 }
 
+// Полная структура AMX в этой сборке SDK не определена, но по стандарту Pawn
+// первым её полем всегда идёт base. Читаем базу через свой слепок раскладки.
+struct TF_Amx {
+    unsigned char *base;
+    // остальные поля не нужны — раскладка дальше не используется
+};
+
 // Свои определения раскладок AMX — не зависят от версии amx.h:
 // не во всех SDK-сборках объявлены AMX_HEADER и AMX_FUNCSTUB.
 struct TF_AmxHeader {
@@ -101,19 +108,23 @@ struct TF_AmxHeader {
 // Собственная реализация того же приёма, что и amx_Redirect из SDK.
 static void RedirectNative(AMX *amx, const char *name, AMX_NATIVE repl, AMX_NATIVE *store)
 {
-    if (amx == nullptr || amx->base == nullptr)
+    if (amx == nullptr)
         return;
 
-    TF_AmxHeader *hdr = (TF_AmxHeader *)amx->base;
+    TF_Amx *tf = (TF_Amx *)amx;
+    if (tf->base == nullptr)
+        return;
+
+    TF_AmxHeader *hdr = (TF_AmxHeader *)tf->base;
     if (hdr->magic != 0xF1E0 || hdr->defsize < 8)
         return;
 
-    unsigned char *table = (unsigned char *)amx->base + hdr->natives;
-    int num = (int)(((unsigned char *)amx->base + hdr->libraries) - table) / hdr->defsize;
+    unsigned char *table = tf->base + hdr->natives;
+    int num = (int)((tf->base + hdr->libraries) - table) / hdr->defsize;
 
     for (int i = 0; i < num; i++) {
         unsigned char *rec = table + i * hdr->defsize;
-        const char *nname = (const char *)amx->base + *(uint32_t *)(rec + hdr->defsize - 4);
+        const char *nname = (const char *)tf->base + *(uint32_t *)(rec + hdr->defsize - 4);
         if (strcmp(nname, name) == 0) {
             if (store)
                 *store = (AMX_NATIVE)*(uintptr_t *)rec;
@@ -122,7 +133,6 @@ static void RedirectNative(AMX *amx, const char *name, AMX_NATIVE repl, AMX_NATI
         }
     }
 }
-
 // ---------------- исполнение коллбеков ----------------
 
 // Снимок таймера: копируем всё под блокировкой, исполняем уже без неё.
