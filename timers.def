@@ -1,8 +1,8 @@
-LIBRARY timers
-EXPORTS
-    Supports
-    Load
-    Unload
-    AmxLoad
-    AmxUnload
-    ProcessTick
+LIBRARY "timers"
+EXPORTS
+    Supports
+    Load
+    Unload
+    AmxLoad
+    AmxUnload
+    ProcessTick
