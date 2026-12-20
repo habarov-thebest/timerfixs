@@ -32,13 +32,13 @@ jobs:
           echo VS dir: %VSDIR%
           call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x86
           echo Target arch: %VSCMD_ARG_TGT_ARCH%
-          cl /LD /O2 /Fe:timerfix.dll timerfix.cpp amxplugin.cpp /DWIN32 /I.
-          dumpbin /headers timerfix.dll | findstr /c:"machine (x86)"
-          if errorlevel 1 (
-            echo ERROR: DLL is NOT 32-bit x86!
-            exit /b 1
-          )
-          echo OK: DLL is 32-bit x86
+          cl /LD /O2 /Fe:timerfix.dll timerfix.cpp amxplugin.cpp /DWIN32 /I. /link /def:timerfix.def
+          dumpbin /exports timerfix.dll > exports.txt
+          type exports.txt
+          findstr /r /c:"Supports *$" exports.txt >nul || (echo ERROR: export Supports is missing or decorated! & exit /b 1)
+          findstr /r /c:"AmxLoad *$" exports.txt >nul || (echo ERROR: export AmxLoad is missing or decorated! & exit /b 1)
+          findstr /r /c:"ProcessTick *$" exports.txt >nul || (echo ERROR: export ProcessTick is missing or decorated! & exit /b 1)
+          echo OK: exports present and undecorated
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
