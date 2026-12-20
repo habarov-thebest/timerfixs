@@ -33,6 +33,7 @@ jobs:
           call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x86
           echo Target arch: %VSCMD_ARG_TGT_ARCH%
           cl /LD /O2 /Fe:timerfix.dll timerfix.cpp amxplugin.cpp /DWIN32 /I. /link /def:timerfix.def
+          if errorlevel 1 (echo BUILD FAILED & exit /b 1)
           dumpbin /exports timerfix.dll > exports.txt
           type exports.txt
           findstr /r /c:"Supports *$" exports.txt >nul || (echo ERROR: export Supports is missing or decorated! & exit /b 1)
