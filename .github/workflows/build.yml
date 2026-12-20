@@ -1,28 +1,17 @@
-name: Build TimerFix Plugin
+name: Build timers plugin
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   pull_request:
   workflow_dispatch:
 
 jobs:
-  build:
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-
+  build-windows:
+    runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Build (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y g++-multilib
-          g++ -m32 -shared -fPIC -O2 -o timerfix.so timerfix.cpp amxplugin.cpp -DLINUX -pthread -I.
 
       - name: Build (Windows, x86)
         if: runner.os == 'Windows'
@@ -32,19 +21,41 @@ jobs:
           echo VS dir: %VSDIR%
           call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x86
           echo Target arch: %VSCMD_ARG_TGT_ARCH%
-          cl /LD /O1 /Os /GL /GR- /EHs-c- /MT /Fe:timerfix.dll timerfix.cpp amxplugin.cpp /DWIN32 /I. /link /LTCG /def:timerfix.def /DEBUG:NONE /OPT:REF /OPT:ICF
+          cl /LD /O1 /Os /GL /GR- /EHs-c- /MT /Fe:timers.dll timers.cpp amxplugin.cpp /DWIN32 /I. /link /LTCG /def:timers.def /DEBUG:NONE /PDB:NONE /OPT:REF /OPT:ICF /FILEALIGN:16
           if errorlevel 1 (echo BUILD FAILED & exit /b 1)
-          dumpbin /exports timerfix.dll > exports.txt
+          dumpbin /exports timers.dll > exports.txt
           type exports.txt
           findstr /r /c:"Supports *$" exports.txt >nul || (echo ERROR: export Supports is missing or decorated! & exit /b 1)
           findstr /r /c:"AmxLoad *$" exports.txt >nul || (echo ERROR: export AmxLoad is missing or decorated! & exit /b 1)
           findstr /r /c:"ProcessTick *$" exports.txt >nul || (echo ERROR: export ProcessTick is missing or decorated! & exit /b 1)
           echo OK: exports present and undecorated
 
-      - name: Upload Artifacts
+      - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ runner.os }}-build
-          path: |
-            *.so
-            *.dll
+          name: timers-windows
+          path: timers.dll
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install multilib
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-multilib
+
+      - name: Build (Linux, x86)
+        run: |
+          g++ -m32 -shared -fPIC -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections -o timers.so timers.cpp amxplugin.cpp -DLINUX -static-libgcc -Wl,--gc-sections -I.
+          if [ ! -f timers.so ]; then echo "BUILD FAILED" && exit 1; fi
+          nm -D timers.so | grep -E " T (Supports|AmxLoad|ProcessTick)$" || (echo "ERROR: exports missing" && exit 1)
+          echo OK: exports present
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: timers-linux
+          path: timers.so
