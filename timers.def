@@ -1,0 +1,8 @@
+LIBRARY timers
+EXPORTS
+	Supports
+	Load
+	Unload
+	AmxLoad
+	AmxUnload
+	ProcessTick
