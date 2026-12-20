@@ -21,7 +21,7 @@ jobs:
           echo VS dir: %VSDIR%
           call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x86
           echo Target arch: %VSCMD_ARG_TGT_ARCH%
-          cl /LD /O1 /Os /GL /GR- /EHs-c- /MT /Fe:timers.dll timers.cpp amxplugin.cpp /DWIN32 /I. /link /LTCG /def:timers.def /DEBUG:NONE /PDB:NONE /OPT:REF /OPT:ICF /FILEALIGN:16
+          cl /LD /O1 /Os /GL /GR- /EHs-c- /MT /Fe:timers.dll timers.cpp amxplugin.cpp /DWIN32 /link /LTCG /def:timers.def /MACHINE:X86 /DEBUG:NONE /OPT:REF /OPT:ICF
           if errorlevel 1 (echo BUILD FAILED & exit /b 1)
           dumpbin /exports timers.dll > exports.txt
           type exports.txt
