@@ -4,12 +4,12 @@
  *  - перехват SetTimer, SetTimerEx, KillTimer и GetTickCount
  *  - динамический массив без STL: realloc с удвоением, стабильные id
  *  - коллбеки исполняются строго в основном потоке, из ProcessTick
- *  - строковые аргументы: amx_Allot берётся напрямую из таблицы AMX-функций
- *    сервера (Allot = 3, GetAddr = 13 по plugin.h из SA-MP SDK), запись
- *    строк - напрямую в физическую память (unpacked), освобождение -
- *    стандартным amx_Release
+ *  - amx_Allot/amx_GetAddr берутся напрямую из таблицы AMX-функций сервера
+ *    (индексы 3 и 13 по plugin.h SA-MP SDK), строки пишутся в физическую
+ *    память AMX (unpacked), освобождение - через amx_Release
  *
- *  Требует от amxplugin.cpp только: amx_Register, amx_FindPublic,
+ *  Файл самодостаточный: не требует plugincommon.h и amx.h.
+ *  От amxplugin.cpp нужны только: amx_Register, amx_FindPublic,
  *  amx_Exec, amx_Push, amx_Release.
  * ============================================================================ */
 
@@ -44,17 +44,18 @@ typedef struct {
 /* ppData в Load: PLUGIN_DATA_LOGPRINTF = 0, PLUGIN_DATA_AMX_EXPORTS = 0x10 */
 #define PPDATA_AMX_EXPORTS 0x10
 
-#define AMX_ERR_NONE    0
-#define AMX_ERR_MEMORY 16
+#define AMX_ERR_NONE 0
 
 /* ------------------------------------------------------------------ */
 /*  Экспорт-макросы                                                    */
 /* ------------------------------------------------------------------ */
 
 #ifdef _WIN32
-  #define PLUGIN_EXPORT extern "C" __declspec(dllexport)
+  #define PLUGIN_EXPORT    extern "C" __declspec(dllexport)
+  #define AMX_NATIVE_CALL  __cdecl
 #else
-  #define PLUGIN_EXPORT extern "C"
+  #define PLUGIN_EXPORT    extern "C"
+  #define AMX_NATIVE_CALL
 #endif
 #define PLUGIN_CALL
 
@@ -76,7 +77,7 @@ int amx_Release   (AMX *amx, cell address);
 
 #define NAME_LEN     64   /* максимум символов в имени паблика             */
 #define ARG_STR_LEN  32   /* максимум символов в строковом аргументе       */
-#define STR_BUDGET   192  /* суммарный лимит ячеек на строки одного вызова */
+#define STR_BUDGET   192  /* суммарный лимит байт на строки одного вызова  */
 #define MAX_ARGS     8
 
 struct FixedTimer {
@@ -88,6 +89,7 @@ struct FixedTimer {
   unsigned long long interval;   /* интервал, мс */
   unsigned long long next;       /* абсолютный дедлайн */
   int                argc;
+  char               name[NAME_LEN];
   char               fmt[MAX_ARGS + 1];
   cell               vals[MAX_ARGS];
   char               strs[MAX_ARGS][ARG_STR_LEN];
@@ -129,7 +131,7 @@ static unsigned long long MonoMs()
 static int AmxAllot(AMX *amx, int cells, cell *amxAddr, cell **physAddr)
 {
   if (g_amxTable == NULL || g_amxTable[AMX_TABLE_ALLOT] == NULL)
-    return AMX_ERR_MEMORY;
+    return 1;
   typedef int (*AmxFnAllot)(AMX *, int, cell *, cell **);
   return ((AmxFnAllot)g_amxTable[AMX_TABLE_ALLOT])(amx, cells, amxAddr, physAddr);
 }
@@ -137,7 +139,7 @@ static int AmxAllot(AMX *amx, int cells, cell *amxAddr, cell **physAddr)
 static int AmxGetAddr(AMX *amx, cell amxAddr, cell **physAddr)
 {
   if (g_amxTable == NULL || g_amxTable[AMX_TABLE_GETADDR] == NULL)
-    return AMX_ERR_MEMORY;
+    return 1;
   typedef int (*AmxFnGetAddr)(AMX *, cell, cell **);
   return ((AmxFnGetAddr)g_amxTable[AMX_TABLE_GETADDR])(amx, amxAddr, physAddr);
 }
@@ -149,7 +151,7 @@ static int AmxGetAddr(AMX *amx, cell amxAddr, cell **physAddr)
 static int ReadPawnString(AMX *amx, cell amxAddr, char *out, int maxLen)
 {
   cell *phys = NULL;
-  if (amxAddr == 0 || maxLen < 1) return -1;
+  if (amxAddr == 0 || out == NULL || maxLen < 1) return -1;
   if (AmxGetAddr(amx, amxAddr, &phys) != AMX_ERR_NONE || phys == NULL) return -1;
   int n = 0;
   while (n < maxLen - 1) {
@@ -215,6 +217,8 @@ static cell MakeTimer(AMX *amx, cell *params, bool hasFormat)
   FixedTimer t;
   memset(&t, 0, sizeof(t));
 
+  int nargs = (int)(params[0] / (int)sizeof(cell));
+
   t.amx = amx;
   t.id  = g_nextId++;
   t.interval  = (params[2] > 0) ? (unsigned long long)params[2] : 0;
@@ -222,6 +226,8 @@ static cell MakeTimer(AMX *amx, cell *params, bool hasFormat)
   if (t.interval == 0) t.repeating = false;   /* повтор с нулевым интервалом запрещён */
   t.next = MonoMs() + t.interval;
 
+  /* SetTimer:      (name, interval, repeating)            -> 3 аргумента */
+  /* SetTimerEx:    (name, interval, repeating, fmt, ...)  -> 4 + кол-во  */
   if (ReadPawnString(amx, params[1], t.name, NAME_LEN) < 0) return 0;
 
   int idx = -1;
@@ -232,6 +238,7 @@ static cell MakeTimer(AMX *amx, cell *params, bool hasFormat)
     char fmt[MAX_ARGS + 2];
     int flen = ReadPawnString(amx, params[4], fmt, MAX_ARGS + 1);
     if (flen < 0 || flen > MAX_ARGS) return 0;
+    if (nargs < 4 + flen) return 0;   /* аргументов в стеке меньше, чем в формате */
     int budget = 0;
     for (int i = 0; i < flen; i++) {
       char c = fmt[i];
@@ -268,13 +275,11 @@ static void RunTimer(int slot)
   cell  firstAddr = 0;
   cell *phys = NULL;
 
-  if (copy.argc > 0) {
-    for (int i = 0; i < copy.argc; i++)
-      if (copy.fmt[i] == 's') {
-        strOff[i] = total;
-        total += (int)strlen(copy.strs[i]) + 1;
-      }
-  }
+  for (int i = 0; i < copy.argc; i++)
+    if (copy.fmt[i] == 's') {
+      strOff[i] = total;
+      total += (int)strlen(copy.strs[i]) + 1;
+    }
 
   if (total > 0) {
     if (AmxAllot(amx, total, &firstAddr, &phys) != AMX_ERR_NONE || phys == NULL) {
@@ -321,29 +326,30 @@ static void RunTimer(int slot)
 /*  Перехват стандартных натив                                         */
 /* ------------------------------------------------------------------ */
 
-static cell Native_SetTimer(AMX *amx, cell *params)
+static cell AMX_NATIVE_CALL Native_SetTimer(AMX *amx, cell *params)
 {
-  if (params[0] < 3) return 0;
+  if ((int)(params[0] / (int)sizeof(cell)) < 3) return 0;
   return MakeTimer(amx, params, false);
 }
 
-static cell Native_SetTimerEx(AMX *amx, cell *params)
+static cell AMX_NATIVE_CALL Native_SetTimerEx(AMX *amx, cell *params)
 {
-  if (params[0] < 4) return 0;
+  if ((int)(params[0] / (int)sizeof(cell)) < 4) return 0;
   return MakeTimer(amx, params, true);
 }
 
-static cell Native_KillTimer(AMX *amx, cell *params)
+static cell AMX_NATIVE_CALL Native_KillTimer(AMX *amx, cell *params)
 {
   (void)amx;
-  if (params[0] < 1) return 1;
+  if ((int)(params[0] / (int)sizeof(cell)) < 1) return 1;
   MarkDeadById((int)params[1]);
   return 1;
 }
 
-static cell Native_GetTickCount(AMX *amx, cell *params)
+static cell AMX_NATIVE_CALL Native_GetTickCount(AMX *amx, cell *params)
 {
-  (void)amx; (void)params;
+  (void)amx;
+  (void)params;
   return (cell)MonoMs();
 }
 
