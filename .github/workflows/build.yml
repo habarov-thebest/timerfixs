@@ -22,7 +22,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y g++-multilib
-          g++ -m32 -shared -fPIC -O2 -o timerfix.so timerfix.cpp amxplugin.cpp -DLINUX -I.
+          g++ -m32 -shared -fPIC -O2 -o timerfix.so timerfix.cpp amxplugin.cpp -DLINUX -pthread -I.
 
       - name: Build (Windows, x86)
         if: runner.os == 'Windows'
