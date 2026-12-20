@@ -43,8 +43,3 @@ jobs:
           path: |
             *.so
             *.dll
-            
-       - name: Check target arch
-        if: runner.os == 'Windows'
-        run: echo Target arch: %VSCMD_ARG_TARGET_ARCH%
-        shell: cmd
