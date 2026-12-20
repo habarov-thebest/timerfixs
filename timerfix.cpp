@@ -1,19 +1,20 @@
 // TimerFix Hook — высокоточные таймеры для SA-MP / open.mp.
 //
-// Главное отличие от предыдущей версии: перехватываются СТАНДАРТНЫЕ нативы
-// SetTimer / SetTimerEx / KillTimer / GetTickCount прямо в таблице натив AMX.
-// Pawn-код менять не нужно — плагин полностью drop-in: загрузил в plugins/,
-// добавил в конфиг — и все таймеры сервера стали точными.
+// Перехватываются СТАНДАРТНЫЕ нативы SetTimer / SetTimerEx / KillTimer /
+// GetTickCount прямо в таблице натив AMX. Pawn-код менять не нужно — плагин
+// полностью drop-in: загрузил в plugins/, добавил в конфиг — и все таймеры
+// сервера стали точными.
 //
 // Точность: коллбеки исполняются из отдельного потока по абсолютному времени
 // std::chrono::steady_clock — с точностью до миллисекунд, в обход тиков.
 //
 // Безопасный режим: соберите с /DTIMERFIX_SAFE_MODE — коллбеки будут
 // исполняться в основном потоке сервера из ProcessTick (точность ~50 мс,
-// но нулевой риск гонок). По умолчанию — потоковый режим, как у udan11.
+// но нулевой риск гонок). По умолчанию — потоковый режим.
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstring>
 #include <list>
 #include <mutex>
@@ -26,7 +27,7 @@
 
 using Clock = std::chrono::steady_clock;
 
-extern void *pAMXFunctions;
+extern void *pAMXFunctions; // определён в amxplugin.cpp
 
 typedef void (*logprintf_t)(char *format, ...);
 static logprintf_t logprintf = nullptr;
@@ -46,7 +47,7 @@ struct FixedTimer {
     bool              repeating;
     long long         interval;   // мс
     Clock::time_point next;       // абсолютное время следующего срабатывания
-    std::string       format;     // пусто для SetTimer
+    std::string       format;     // пусто для обычного SetTimer
     std::vector<TimerArg> args;
     bool              active;
 };
@@ -78,23 +79,45 @@ static std::string ReadAmxString(AMX *amx, cell amx_addr)
     return std::string(buf.data());
 }
 
+// Свои определения раскладок AMX — не зависят от версии amx.h:
+// не во всех SDK-сборках объявлены AMX_HEADER и AMX_FUNCSTUB.
+struct TF_AmxHeader {
+    int32_t  size;          // размер файла .amx
+    uint16_t magic;         // 0xF1E0
+    uint8_t  file_version;
+    uint8_t  amx_version;
+    uint16_t flags;
+    uint16_t defsize;       // размер записи в таблицах (обычно 8)
+    int32_t  cod, dat, hea, stp, cip;
+    int32_t  publics;
+    int32_t  natives;       // смещение таблицы натив
+    int32_t  libraries;     // смещение таблицы библиотек (граница таблицы натив)
+    int32_t  pubvars;
+    int32_t  tags;
+    int32_t  nametable;
+};
+
 // Перехват нативы: правим адрес прямо в таблице натив конкретного AMX.
-// Это собственная реализация того же приёма, что и amx_Redirect из SDK.
+// Собственная реализация того же приёма, что и amx_Redirect из SDK.
 static void RedirectNative(AMX *amx, const char *name, AMX_NATIVE repl, AMX_NATIVE *store)
 {
-    AMX_HEADER *hdr = (AMX_HEADER *)amx->base;
-    if (hdr == nullptr || hdr->magic != AMX_MAGIC)
+    if (amx == nullptr || amx->base == nullptr)
         return;
 
-    unsigned char *natives = (unsigned char *)hdr + hdr->natives;
-    int num = (int)(((unsigned char *)hdr + hdr->libraries - natives) / sizeof(AMX_FUNCSTUB));
+    TF_AmxHeader *hdr = (TF_AmxHeader *)amx->base;
+    if (hdr->magic != 0xF1E0 || hdr->defsize < 8)
+        return;
+
+    unsigned char *table = (unsigned char *)amx->base + hdr->natives;
+    int num = (int)(((unsigned char *)amx->base + hdr->libraries) - table) / hdr->defsize;
 
     for (int i = 0; i < num; i++) {
-        AMX_FUNCSTUB *stub = (AMX_FUNCSTUB *)(natives + i * sizeof(AMX_FUNCSTUB));
-        const char *nname = (const char *)(natives + stub->nameofs);
+        unsigned char *rec = table + i * hdr->defsize;
+        const char *nname = (const char *)amx->base + *(uint32_t *)(rec + hdr->defsize - 4);
         if (strcmp(nname, name) == 0) {
-            if (store) *store = (AMX_NATIVE)stub->address;
-            stub->address = (ucell)repl;
+            if (store)
+                *store = (AMX_NATIVE)*(uintptr_t *)rec;
+            *(uintptr_t *)rec = (uintptr_t)repl;
             return;
         }
     }
@@ -357,7 +380,8 @@ PLUGIN_EXPORT int PLUGIN_CALL AmxLoad(AMX *amx)
 
 PLUGIN_EXPORT int PLUGIN_CALL AmxUnload(AMX *amx)
 {
-    // при выгрузке скрипта снимаем его таймеры
+    // при выгрузке скрипта снимаем его таймеры,
+    // иначе плагин попытался бы вызвать паблик в уже несуществующей машине
     {
         std::lock_guard<std::mutex> lock(g_mx);
         for (auto it = g_timers.begin(); it != g_timers.end(); ) {
