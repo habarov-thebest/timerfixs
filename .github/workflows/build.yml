@@ -32,7 +32,7 @@ jobs:
           echo VS dir: %VSDIR%
           call "%VSDIR%\VC\Auxiliary\Build\vcvarsall.bat" x86
           echo Target arch: %VSCMD_ARG_TGT_ARCH%
-          cl /LD /O2 /Fe:timerfix.dll timerfix.cpp amxplugin.cpp /DWIN32 /I. /link /def:timerfix.def
+          cl /LD /O1 /Os /GL /GR- /EHs-c- /MT /Fe:timerfix.dll timerfix.cpp amxplugin.cpp /DWIN32 /I. /link /LTCG /def:timerfix.def /DEBUG:NONE /OPT:REF /OPT:ICF
           if errorlevel 1 (echo BUILD FAILED & exit /b 1)
           dumpbin /exports timerfix.dll > exports.txt
           type exports.txt
