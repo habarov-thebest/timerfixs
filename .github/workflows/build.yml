@@ -24,6 +24,12 @@ jobs:
           sudo apt-get install -y g++-multilib
           g++ -m32 -shared -fPIC -O2 -o timerfix.so timerfix.cpp amxplugin.cpp -DLINUX -I.
 
+      - name: Setup MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+          
       - name: Build (Windows)
         if: runner.os == 'Windows'
         run: |
